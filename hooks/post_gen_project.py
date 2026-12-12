@@ -66,20 +66,95 @@ class FileReplace:
 def execute_git(cmds: List[str], verbose: bool = False) -> (bool, str):
     try:
         if verbose:
-            PIPE = subprocess.PIPE
             process = subprocess.Popen(
-                ["git"] + cmds, stdout=PIPE, text=True, bufsize=1
+                ["git"] + cmds, stdout=subprocess.PIPE, text=True, bufsize=1
             )
             for line in iter(process.stdout.readline, ""):
                 print(line.strip())
 
             process.stdout.close()
+            return_code = process.wait()
+            if return_code:
+                return True, f"git {' '.join(cmds)} failed with exit code {return_code}"
             return False, ""
         else:
             output = subprocess.run(["git"] + cmds, capture_output=True, check=True)
             return False, output.stdout.decode("utf-8")
     except Exception as ex:
         return True, ex.stderr.decode("utf-8")
+
+
+def strip_origin_prefix(short_ref: str) -> str:
+    short_ref = short_ref.strip()
+    prefix = "origin/"
+    if short_ref.startswith(prefix):
+        return short_ref[len(prefix):]
+    return short_ref
+
+
+def parse_remote_branches(output: str) -> List[str]:
+    branches = []
+    for line in output.splitlines():
+        name = line.strip()
+        if name and name != "HEAD":
+            branches.append(name)
+    return branches
+
+
+def remote_branch_names() -> List[str]:
+    err, output = execute_git(
+        ["for-each-ref", "--format=%(refname:strip=3)", "refs/remotes/origin"]
+    )
+    if err:
+        print(output)
+        sys.exit(1)
+    branches = parse_remote_branches(output)
+    if not branches:
+        print("ERROR: No remote branches found.")
+        sys.exit(1)
+    return branches
+
+
+def default_remote_branch() -> str:
+    err, output = execute_git(["symbolic-ref", "refs/remotes/origin/HEAD", "--short"])
+    if err:
+        print(output)
+        sys.exit(1)
+    branch = strip_origin_prefix(output)
+    if not branch:
+        print("ERROR: Could not resolve the default branch.")
+        sys.exit(1)
+    return branch
+
+
+def choose_branch(branches: List[str], default: str) -> str:
+    if default not in branches:
+        print(f"ERROR: Default branch '{default}' was not found.")
+        sys.exit(1)
+    if not sys.stdin.isatty():
+        return default
+
+    ordered = [default] + sorted(branch for branch in branches if branch != default)
+    print("Select the branch to clone:")
+    for index, branch in enumerate(ordered, start=1):
+        suffix = " (default)" if branch == default else ""
+        print(f"  {index}. {branch}{suffix}")
+
+    while True:
+        try:
+            choice = input("Branch [Enter for default]: ").strip()
+        except EOFError:
+            print()
+            return default
+        if not choice:
+            return default
+        if choice.isdigit():
+            index = int(choice)
+            if 1 <= index <= len(ordered):
+                return ordered[index - 1]
+        print(
+            "Invalid selection. Enter a number from the list or press Enter for the default."
+        )
 
 
 class ComposeReplacer(FileReplace):
@@ -183,10 +258,13 @@ if (
         if output:
             print(output)
 
-    _, branch = execute_git(["symbolic-ref", "refs/remotes/origin/HEAD", "--short"])
-    branch = branch.strip("\n").split("/")[1]
-
-    execute_git(["checkout", branch], verbose=True)
+    branches = remote_branch_names()
+    default = default_remote_branch()
+    branch = choose_branch(branches, default)
+    err, output = execute_git(["checkout", branch], verbose=True)
+    if err:
+        print(output)
+        sys.exit(1)
 
     if os.path.exists(os.path.join(CWD, ".gitmodules")):
         execute_git(
