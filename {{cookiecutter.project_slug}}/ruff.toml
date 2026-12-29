@@ -63,7 +63,7 @@ line-ending = "auto"
 
 [per-file-ignores]
 # ignore unused and unsorted imports in __init__.py
-"__init__.py" = ["F401", "I001"] 
+"__init__.py" = ["F401", "I001"]
 
 # useless expression
 "__manifest__.py" = ["B018"]
