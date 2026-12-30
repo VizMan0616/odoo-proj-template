@@ -9,6 +9,8 @@
   "postgresql_version": ["17", "16", "15", "14", "13", "12", "11", "10"],
   "include_pg_admin": "n",
   "debug": "n",
+  "dev": "n",
   "vscode": "n",
+  "zed": "n",
   "devcontainers": "n"
 }

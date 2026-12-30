@@ -2,7 +2,7 @@ services:
   odoo:
     container_name: {{ cookiecutter.project_slug }}
     command: odoo --dev=all
-    {% if cookiecutter.debug != 'n' %}
+    {% if cookiecutter.debug != 'n' or cookiecutter.dev != 'n' or cookiecutter.zed != 'n' %}
     build:
       context: .
       dockerfile: odoo.Dockerfile
