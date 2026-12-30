@@ -7,9 +7,9 @@
 	"service": "odoo",
 	"remoteUser": "root",
 	"workspaceFolder": "/mnt/",
-	"shutdownAction": "none",
-	{% if cookiecutter.vscode != 'n' %}
+	"shutdownAction": "none"{% if cookiecutter.vscode != 'n' or cookiecutter.zed != 'n' %},
 	"customizations": {
+		{%- if cookiecutter.vscode != 'n' %}
 		"vscode": {
 			"settings": {
 				"python.defaultInterpreterPath": "/usr/bin/python3",
@@ -47,7 +47,18 @@
 				"redhat.vscode-yaml",
 				"christian-kohler.path-intellisense"
 			]
+		}{% if cookiecutter.zed != 'n' %},{% endif %}
+		{%- endif %}
+		{%- if cookiecutter.zed != 'n' %}
+		"zed": {
+			"extensions": [
+				"odoo",
+				"python-autodoc-lsp",
+				"xml",
+				"csv",
+				"path-server-lsp"
+			]
 		}
-	}
-  {% endif %}
+		{%- endif %}
+	}{% endif %}
 }

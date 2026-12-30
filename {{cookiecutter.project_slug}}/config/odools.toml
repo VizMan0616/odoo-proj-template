@@ -1,0 +1,7 @@
+[[config]]
+name = "default"
+odoo_path = "/opt/odoo-ls-src"
+addons_paths = [
+  "/mnt/custom-addons",
+]
+python_path = "/usr/bin/python3"

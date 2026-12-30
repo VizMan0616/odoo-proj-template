@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -82,6 +83,21 @@ def execute_git(cmds: List[str], verbose: bool = False) -> (bool, str):
         return True, ex.stderr.decode("utf-8")
 
 
+def write_odools_toml(file_path: Path, addons_paths: List[str]) -> None:
+    unique_paths = list(dict.fromkeys(addons_paths))
+    formatted_paths = ",\n".join(f"  {json.dumps(path)}" for path in unique_paths)
+    content = (
+        "[[config]]\n"
+        'name = "default"\n'
+        'odoo_path = "/opt/odoo-ls-src"\n'
+        "addons_paths = [\n"
+        f"{formatted_paths},\n"
+        "]\n"
+        'python_path = "/usr/bin/python3"\n'
+    )
+    file_path.write_text(content, encoding="utf-8")
+
+
 class ComposeReplacer(FileReplace):
     def get_replacements(self, addons_list: List[Tuple[str, str]]) -> dict:
         volume_lines = []
@@ -138,9 +154,15 @@ class ComposeReplacer(FileReplace):
 CWD = Path.cwd()
 MODULE_INDEX = "__manifest__.py"
 config = RawConfigParser()
-compose = None
 rcfile = os.path.join(CWD, "config", "odoo.conf")
+odoolsfile = CWD / "config" / "odools.toml"
+zed_settings_file = CWD / "config" / "zed-settings.json"
 composefile = os.path.join(CWD, "docker-compose.yml")
+
+use_zed = "{{ cookiecutter.zed }}" != "n"
+use_odools = "{{ cookiecutter.dev }}" != "n" or use_zed
+needs_dockerfile = "{{ cookiecutter.debug }}" != "n" or use_odools
+
 repository = "git@{{ cookiecutter.git_server }}:{{ cookiecutter.github_user }}/{{ cookiecutter.github_repo }}.git"
 GIT_COMMANDS_QUEUE = [
     (["init"], False),
@@ -149,15 +171,25 @@ GIT_COMMANDS_QUEUE = [
     (["remote", "set-head", "origin", "--auto"], False),
 ]
 
-if "{{ cookiecutter.debug }}" == "n":
-    if os.path.exists(os.path.join(CWD, "odoo.Dockerfile")):
+if not needs_dockerfile:
+    dockerfile_path = CWD / "odoo.Dockerfile"
+    if dockerfile_path.exists():
         print("Removing 'odoo.Dockerfile' file...")
-        os.remove(os.path.join(CWD, "odoo.Dockerfile"))
+        dockerfile_path.unlink()
 
 if "{{ cookiecutter.devcontainers }}" == "n":
-    if os.path.exists(os.path.join(CWD, ".devcontainer")):
+    devcontainer_dir = CWD / ".devcontainer"
+    if devcontainer_dir.exists():
         print("Removing '.devcontainer' directory...")
-        shutil.rmtree(os.path.join(CWD, ".devcontainer"))
+        shutil.rmtree(devcontainer_dir)
+
+if not use_zed and zed_settings_file.exists():
+    print("Removing 'config/zed-settings.json'...")
+    zed_settings_file.unlink()
+
+if not use_odools and odoolsfile.exists():
+    print("Removing 'config/odools.toml'...")
+    odoolsfile.unlink()
 
 if (
     "{{ cookiecutter.github_user }}" != "ExampleUser"
@@ -187,21 +219,22 @@ if (
 
 modules_container = []
 modules = []
-for root_folder, dummy, file_names in os.walk(CWD):
+for root_folder, dir_names, file_names in os.walk(CWD):
+    if ".git" in dir_names:
+        dir_names.remove(".git")
+
     if MODULE_INDEX in file_names:
         tmp_file_path = Path(os.path.join(root_folder, MODULE_INDEX)).relative_to(CWD)
         level = len(tmp_file_path.parents) - 1
 
         if level == 1:
             folder = str(tmp_file_path.parent)
-            if folder in modules:
-                continue
-            modules.append(str(folder))
+            if folder not in modules:
+                modules.append(folder)
         else:
             folder = str(tmp_file_path.parent.parent)
-            if folder in modules_container:
-                continue
-            modules_container.append(folder)
+            if folder not in modules_container:
+                modules_container.append(folder)
 
 config.read([rcfile])
 config["options"]["admin_passwd"] = hashlib.sha1(str(time.time()).encode()).hexdigest()
@@ -211,16 +244,19 @@ if modules_container:
 
     volume_modules = []
     for container in modules_container:
-        tmp_container = container.split("/")
-        volume_modules.append(f"/mnt/{tmp_container[-1]}")
+        volume_modules.append(f"/mnt/{Path(container).name}")
 
     config["options"]["addons_path"] = ",".join(volume_modules)
 
     compose_replacer = ComposeReplacer(composefile)
     compose_replacements = compose_replacer.get_replacements(
-        zip(modules_container, volume_modules)
+        list(zip(modules_container, volume_modules))
     )
     compose_replacer.execute(compose_replacements)
+
+    if use_odools and odoolsfile.exists():
+        write_odools_toml(odoolsfile, volume_modules)
+        print(f"Successfully updated {odoolsfile}")
 else:
     extra_files = [
         (os.path.join(CWD, ".git"), ".git"),
@@ -228,11 +264,14 @@ else:
     ]
     modules_to_move = [(os.path.join(CWD, f), f) for f in modules] + extra_files
     dir_to_move = os.path.join(CWD, "addons")
-    os.remove(os.path.join(dir_to_move, ".gitkeep"))
+    gitkeep = os.path.join(dir_to_move, ".gitkeep")
+    if os.path.exists(gitkeep):
+        os.remove(gitkeep)
 
     for module_to_move in modules_to_move:
         if os.path.exists(module_to_move[0]):
             print(f"Moving {module_to_move[1]}...")
             shutil.move(module_to_move[0], dir_to_move)
 
-config.write(open(rcfile, "w"))
+with open(rcfile, "w", encoding="utf-8") as f:
+    config.write(f)
